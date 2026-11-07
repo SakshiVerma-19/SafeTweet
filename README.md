@@ -1,4 +1,4 @@
-# 🤖 Autonomous Customer Support AI Agent & Evaluation Engine
+# SafeTweet - Autonomous Customer Support AI Agent & Evaluation Engine
 
 ## Executive Overview
 This repository contains an end-to-end, reproducible, production-grade AI support system built on real multi-turn Twitter customer service datasets (~3M tweets from the Kaggle dataset, centered on `@AmazonHelp`).
@@ -173,8 +173,7 @@ GI           |    0     0     0     0     0     0
 ## Repository Structure
 
 ```text
-Hiver_support_agent/
-├── .env                        # API keys and model configuration (OpenRouter / Gemini / Groq)
+SafeTweet/
 ├── data/
 │   ├── raw_sample.csv          # Subsampled Twitter dialogue threads (~5k records)
 │   ├── twcs.csv                # Raw TWCS Kaggle customer support dataset (optional)
