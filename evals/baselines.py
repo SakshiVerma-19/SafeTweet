@@ -34,9 +34,9 @@ class TrivialBaseline:
 
 class SimpleZeroShotBaseline:
     """
-    Baseline 2: Simple Zero-Shot (No RAG) Baseline
-    - Simple zero-shot prompt for intent classification.
-    - Generates reply directly without historical context grounding (No RAG).
+    Baseline 2: Keyword Intent + Zero-Shot (No RAG) Reply Baseline
+    - Naive keyword heuristic for intent classification (hardcodes Order/Tracking on regex escalation).
+    - Zero-shot LLM prompt for reply generation without historical context grounding (No RAG).
     - Regex-only escalation detection (no confidence threshold or context validation).
     """
     def __init__(self, llm_client: LLMClient = None, generator_pipeline=None):

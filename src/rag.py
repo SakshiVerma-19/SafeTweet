@@ -74,23 +74,17 @@ class RAGRetriever:
     def retrieve_context(self, query: str, intent: str = None, top_k: int = 3) -> list:
         """
         Retrieves top_k similar historical resolution pairs for grounding.
-        Applies exponential age-decay scoring to suppress outdated policy information.
+        Note: The shipped raw_sample.csv / chroma_db index does not store `intent` metadata,
+        so retrieval is unfiltered dense similarity; `intent` is accepted for API compatibility.
+        Similarly, all shipped records are from Oct-Nov 2017, so exponential time-decay acts
+        nearly uniformly across the shipped dataset.
         """
         fetch_k = max(top_k * 3, 10)
-        query_kwargs = {
-            "query_texts": [query],
-            "n_results": fetch_k,
-            "include": ["documents", "metadatas", "distances"]
-        }
-        if intent:
-            query_kwargs["where"] = {"intent": intent}
-
-        try:
-            results = self.collection.query(**query_kwargs)
-        except Exception:
-            # Fallback to query without metadata filter if intent filter isn't present
-            query_kwargs.pop("where", None)
-            results = self.collection.query(**query_kwargs)
+        results = self.collection.query(
+            query_texts=[query],
+            n_results=fetch_k,
+            include=["documents", "metadatas", "distances"]
+        )
 
         scored_candidates = []
         now = datetime.now().astimezone()

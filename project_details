@@ -1,0 +1,102 @@
+
+
+### Comprehensive Project Description
+
+#### Purpose & Problem Domain
+This project builds an **autonomous, production-grade AI customer support agent** tailored to high-volume social media customer service (modeled after `@AmazonHelp` on Twitter using the Kaggle Twitter Customer Support [TWCS] dataset).
+
+In public social support, an automated system cannot just be an unconstrained chatbot. It must be:
+1. **Legally and Privately Safe**: Prevent public auto-replies to queries exposing PII (credit cards, SSNs) or genuine legal threats.
+2. **Factually Grounded**: Eliminate hallucinated policies by anchoring draft replies in verified historical brand resolution turns.
+3. **Brand-Tone & Character Compliant**: Strictly adhere to Twitter's length constraints ($\le 240$ characters) while maintaining an empathetic, professional tone.
+4. **Operationally Routable**: Recognize when a query is too ambiguous, complex, or high-risk for autonomous resolution, routing it to human agents with machine-readable reason codes.
+
+---
+
+#### Architectural Breakdown
+
+```text
+Incoming Tweet 
+  ──> Preprocessing & Thread Reconstruction (src/preprocessing.py)
+  ──> Multi-Label Intent Classifier (src/intent.py)
+  ──> Multi-Stage Guardrail & Router (src/agent.py)
+        ├─ PII / Legal / Hostility / Compound / Missing Order ID ──> Human Agent Queue
+        ├─ Vague / Low-Confidence Initial Query ──> 1-Turn Clarification Dialog
+        └─ Safe & Groundable Query
+              ──> Dense RAG with Exponential Time-Decay (src/rag.py)
+              ──> 2-Stage Length-Constrained Generator (<= 240 chars)
+              ──> Calibrated LLM Quality Judge (src/judge.py & evals/)
+```
+
+1. **Thread Reconstruction ([`src/preprocessing.py`](file:///e:/Projects/safetweet/src/preprocessing.py))**:
+   * Parses raw relational tweet chains from Kaggle's TWCS dataset via `in_response_to_tweet_id`.
+   * Rebuilds dialogue pairs (`customer_text` $\rightarrow$ `brand_response`) and stores them in `data/raw_sample.csv`.
+
+2. **Multi-Label Structured Intent Classification ([`src/intent.py`](file:///e:/Projects/safetweet/src/intent.py))**:
+   * Maps queries across 6 business-aligned taxonomies: `Order/Tracking Status`, `Cancellation/Refund Request`, `Account Access/Authentication`, `Billing/Payment Issue`, `Service Outage/Technical Bug`, and `General Inquiry/Feedback`.
+   * Outputs a strict Pydantic model (`predicted_intent`, `secondary_intent`, `confidence_score`, `reasoning`).
+   * Automatically marks multi-domain requests as compound tickets.
+
+3. **Time-Decay Grounded RAG ([`src/rag.py`](file:///e:/Projects/safetweet/src/rag.py))**:
+   * Indexes verified resolution turns into a local persistent ChromaDB collection using `all-MiniLM-L6-v2` (384-dimensional dense vectors).
+   * Applies exponential age-weighting ($e^{-\lambda \cdot \text{age\_days}}$) to suppress outdated policies (e.g., deprecated 2017 settings).
+
+4. **Multi-Stage Guardrail & Escalation Engine ([`src/agent.py`](file:///e:/Projects/safetweet/src/agent.py))**:
+   * **Regulatory Risk**: Immediate regex detection for credit cards, SSNs, and credentials (`PII_EXPOSURE_RISK`).
+   * **Compound Tickets**: Routing multi-intent queries (`COMPOUND_TICKET_DETECTED`).
+   * **Sarcasm/Hyperbole Gate**: `_is_figurative_legal_language()` prevents false alarms on humorous legal mentions (*"sue over a cold pizza lol"*) before flagging genuine legal risks (`LEGAL_RISK_DETECTED`).
+   * **Customer Sentiment Velocity**: Detects abusive hostility or scam allegations (`HIGH_NEGATIVE_SENTIMENT`).
+   * **Context Verification**: Demands tracking IDs for order status inquiries (`MISSING_ORDER_ID`).
+   * **1-Turn Clarification**: Low-confidence queries receive a single clarifying prompt before escalating on persistent ambiguity.
+   * **2-Stage Length Budgeting**: If the initial draft exceeds 240 characters, a second constrained refinement pass condenses it, backed by a defense-in-depth programmatic slice.
+
+5. **Multi-Provider LLM Abstraction ([`src/llm.py`](file:///e:/Projects/safetweet/src/llm.py))**:
+   * Dynamically toggles between OpenRouter (Llama 3.3, Claude), Google Gemini (`gemini-flash-lite-latest`), Groq Cloud API, or a zero-cost local Hugging Face `Qwen2.5-1.5B-Instruct` pipeline.
+
+6. **Calibrated Evaluation Suite ([`evals/`](file:///e:/Projects/safetweet/evals/)):
+   * **Benchmarking ([`evals/run_eval.py`](file:///e:/Projects/safetweet/evals/run_eval.py))**: Evaluates against a Trivial Majority Baseline and a Simple Zero-Shot Prompting Baseline.
+   * **Judge Calibration ([`evals/human_vs_judge.py`](file:///e:/Projects/safetweet/evals/human_vs_judge.py))**: Statistically validates the LLM Judge against human ground truth ($\kappa = 0.69$, Substantial Agreement, Pearson $r = 0.90$).
+   * **Blind Holdout ([`evals/blind_reannotation.py`](file:///e:/Projects/safetweet/evals/blind_reannotation.py))**: Re-annotates 50 samples with an independent pass to measure inter-annotator disagreement ($8.0\%$) and verify absence of circular label bias.
+
+---
+
+### 3. Further Improvements & Future Roadmap
+
+Here are actionable, high-impact improvements organized by system tier:
+
+#### A. Intent Classification & Lexical Debias
+* **Problem**: In the confusion matrix, queries in `Cancellation/Refund`, `Account Access`, and `Billing` frequently collapse into `Order/Tracking Status` (26, 13, and 20 instances respectively) because Amazon customer tweets predominantly mention shipping and package vocabulary.
+* **Solutions**:
+  1. **Compact Fine-Tuned Cross-Encoder**: Fine-tune a lightweight encoder model (e.g., `DeBERTa-v3-small` or a `SetFit` contrastive model) on customer support queries. Small encoders fine-tuned for classification dramatically outperform zero-shot LLMs on domain-specific lexical disambiguation without incurring LLM prompt token costs.
+  2. **Hierarchical Taxonomy**: Split classification into a 2-stage decision tree:
+     - Stage 1: Domain category (`Logistics & Delivery`, `Account & Billing`, `Platform & Tech`).
+     - Stage 2: Specific intent action (`Refund`, `Cancel`, `Tracking`, `Password`).
+
+#### B. Tool Calling & Mock OMS (Order Management System) Integration
+* **Problem**: When a customer provides an order ID (e.g., `#102-3948571`), the RAG agent retrieves generic historical responses (e.g., *"Please check your orders page"*), but cannot look up live tracking information.
+* **Solutions**:
+  1. Equip the agent with function calling / tool use:
+     * `lookup_order_status(order_id)` $\rightarrow$ Returns live shipping stage (Dispatched, Out for Delivery, Delayed).
+     * `check_refund_eligibility(order_id)` $\rightarrow$ Returns return window status.
+  2. Inject live API responses into the generator prompt so the reply contains concrete, actionable status rather than generic advice.
+
+#### C. Hybrid Search & Adaptive RAG
+* **Problem**: Pure dense vector similarity can miss exact alphanumeric identifiers, specific delivery service names (e.g., Hermes, Royal Mail, USPS), or exact error codes.
+* **Solutions**:
+  1. **Hybrid Retrieval (Dense + BM25)**: Combine ChromaDB dense vector search with sparse BM25 keyword matching via Reciprocal Rank Fusion (RRF).
+  2. **Intent-Conditioned Decay Rate ($\lambda$)**: Different support domains evolve at different speeds. Returns policy might change annually ($\lambda$ low), while app outage resolutions or promotion terms change weekly ($\lambda$ high).
+
+#### D. Private Channel Routing (Twitter DM Deep Links)
+* **Problem**: When PII or sensitive account issues are identified, the agent escalates to a human queue, but in a real-world Twitter support workflow, the brand should immediately send an automated public tweet prompting the customer to move to Direct Messages.
+* **Solution**:
+  * Generate standardized Twitter Direct Message deep links: `https://twitter.com/messages/compose?recipient_id=<BrandID>` and auto-reply: *"We take your privacy seriously. Please do not share sensitive details publicly. Click here to continue securely in DMs: <link>"*.
+
+#### E. Multi-Turn Session State Machine
+* **Problem**: Currently, the system supports a single 1-turn clarification step. Multi-turn dialogue over Twitter mentions requires tracking conversation threads across multiple customer replies.
+* **Solution**:
+  * Implement an ephemeral Redis-backed session cache keyed by `customer_user_id` or `conversation_id` with a 30-minute TTL to store conversation state, slot-filled entities (e.g., order ID collected in Turn 2), and dialog history.
+
+#### F. Production Deployment, Streaming & Observability
+* **Solutions**:
+  1. **FastAPI Gateway with Server-Sent Events (SSE)**: Wrap [`src/agent.py`](file:///e:/Projects/safetweet/src/agent.py) in an asynchronous REST/WebSocket API with token streaming.
+  2. **OpenTelemetry / Langfuse Tracing**: Instrument each step (intent latency, RAG retrieval score, guardrail execution, LLM TTFT) to monitor latency, cost, and drift in real time.

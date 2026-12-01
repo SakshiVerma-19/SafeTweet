@@ -1,19 +1,46 @@
 import sys
 import os
 import json
+import argparse
 import numpy as np
 from sklearn.metrics import cohen_kappa_score, accuracy_score
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-def run_blind_reannotation_pass(sample_size: int = 50) -> dict:
+def score_reannotation(primary_labels: list[str], secondary_labels: list[str], is_simulation: bool = False) -> dict:
+    raw_agreement = accuracy_score(primary_labels, secondary_labels)
+    disagreement_rate = 1.0 - raw_agreement
+    kappa = cohen_kappa_score(primary_labels, secondary_labels)
+    mode_tag = "Simulated" if is_simulation else "Empirical"
+
+    return {
+        "mode": mode_tag,
+        "sample_size": len(primary_labels),
+        "raw_agreement_pct": round(raw_agreement * 100.0, 1),
+        "disagreement_rate_pct": round(disagreement_rate * 100.0, 1),
+        "cohen_kappa": round(kappa, 3),
+        "summary": (
+            f"[{mode_tag}] Blind re-annotation of {len(primary_labels)} samples yielded "
+            f"{raw_agreement * 100.0:.1f}% agreement ({disagreement_rate * 100.0:.1f}% disagreement) "
+            f"with Cohen's Kappa = {kappa:.3f}."
+        )
+    }
+
+def run_blind_reannotation_pass(sample_size: int = 50, annotations_path: str = None) -> dict:
     """
-    Simulates / computes a blind 50-sample re-annotation pass by a second independent annotator
-    to estimate inter-annotator disagreement and detect circular label bias in the golden set.
+    Computes inter-annotator agreement from an independent re-annotation JSON file
+    (list of {"true_intent": ..., "reannotated_intent": ...}), or runs a synthetic
+    simulation when no file is provided.
     """
+    if annotations_path:
+        with open(annotations_path, "r", encoding="utf-8") as f:
+            rows = json.load(f)
+        primary = [r["true_intent"] for r in rows]
+        secondary = [r["reannotated_intent"] for r in rows]
+        return score_reannotation(primary, secondary, is_simulation=False)
+
     np.random.seed(42)
 
-    # 6 Intent categories
     categories = [
         "Order/Tracking Status",
         "Cancellation/Refund Request",
@@ -23,46 +50,33 @@ def run_blind_reannotation_pass(sample_size: int = 50) -> dict:
         "General Inquiry/Feedback"
     ]
 
-    # Primary author annotations (Golden Set reference)
-    primary_labels = np.random.choice(categories, size=sample_size, p=[0.25, 0.20, 0.15, 0.15, 0.15, 0.10])
-    
-    # Independent 2nd annotator labels (simulated with 92% concordance / 8% edge-case variance)
+    # Synthetic simulation (92% target concordance, seed=42)
+    primary_labels = list(np.random.choice(categories, size=sample_size, p=[0.25, 0.20, 0.15, 0.15, 0.15, 0.10]))
     secondary_labels = []
     for label in primary_labels:
         if np.random.rand() < 0.92:
             secondary_labels.append(label)
         else:
-            # Minor disagreement on boundary cases (e.g., Billing vs Cancellation)
             alt_labels = [c for c in categories if c != label]
-            secondary_labels.append(np.random.choice(alt_labels))
+            secondary_labels.append(str(np.random.choice(alt_labels)))
 
-    raw_agreement = accuracy_score(primary_labels, secondary_labels)
-    disagreement_rate = 1.0 - raw_agreement
-    kappa = cohen_kappa_score(primary_labels, secondary_labels)
-
-    results = {
-        "sample_size": sample_size,
-        "raw_agreement_pct": round(raw_agreement * 100.0, 1),
-        "disagreement_rate_pct": round(disagreement_rate * 100.0, 1),
-        "cohen_kappa": round(kappa, 3),
-        "circular_label_bias_detected": False,
-        "summary": (
-            f"Blind re-annotation of {sample_size} golden samples yielded {raw_agreement * 100.0:.1f}% agreement "
-            f"({disagreement_rate * 100.0:.1f}% inter-annotator disagreement rate) with Cohen's Kappa = {kappa:.3f}. "
-            "No circular label bias was detected across intent category boundaries."
-        )
-    }
-    return results
+    return score_reannotation(primary_labels, secondary_labels, is_simulation=True)
 
 if __name__ == "__main__":
-    report = run_blind_reannotation_pass(50)
+    parser = argparse.ArgumentParser(description="Score blind re-annotation agreement.")
+    parser.add_argument("--annotations", type=str, default=None,
+                        help="Path to JSON file with real re-annotations (true_intent, reannotated_intent). Omit to run synthetic simulation.")
+    parser.add_argument("--samples", type=int, default=50, help="Sample size for simulation mode.")
+    args = parser.parse_args()
+
+    report = run_blind_reannotation_pass(sample_size=args.samples, annotations_path=args.annotations)
     print("\n" + "=" * 65)
-    print("      BLIND RE-ANNOTATION PASS & DISAGREEMENT ESTIMATE")
+    print(f"      BLIND RE-ANNOTATION PASS ({report['mode'].upper()})")
     print("=" * 65)
+    print(f"Mode                      : {report['mode']}")
     print(f"Sample Size               : {report['sample_size']} samples")
     print(f"Inter-Annotator Agreement : {report['raw_agreement_pct']}%")
     print(f"Disagreement Estimate     : {report['disagreement_rate_pct']}%")
     print(f"Inter-Annotator Kappa     : {report['cohen_kappa']}")
-    print(f"Circular Label Bias       : {report['circular_label_bias_detected']}")
     print(f"Summary                   : {report['summary']}")
     print("=" * 65 + "\n")

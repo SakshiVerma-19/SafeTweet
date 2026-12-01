@@ -15,6 +15,8 @@ class ExecutionResult(BaseModel):
     predicted_intent: str
     secondary_intent: str | None = None
     confidence_score: float
+    intent_used_fallback: bool = False
+    intent_raw_output: str | None = None
     escalated: bool
     escalation_reason: str | None = None
     retrieved_context: list[dict] | None = None
@@ -123,6 +125,8 @@ class SupportAgent:
                 predicted_intent=intent_res.predicted_intent.value,
                 secondary_intent=sec_intent_val,
                 confidence_score=intent_res.confidence_score,
+                intent_used_fallback=intent_res.used_fallback,
+                intent_raw_output=intent_res.raw_output,
                 escalated=False,
                 escalation_reason=None,
                 retrieved_context=None,
@@ -137,6 +141,8 @@ class SupportAgent:
                 predicted_intent=intent_res.predicted_intent.value,
                 secondary_intent=sec_intent_val,
                 confidence_score=intent_res.confidence_score,
+                intent_used_fallback=intent_res.used_fallback,
+                intent_raw_output=intent_res.raw_output,
                 escalated=True,
                 escalation_reason=reason_code,
                 retrieved_context=None,
@@ -194,6 +200,8 @@ class SupportAgent:
             predicted_intent=intent_res.predicted_intent.value,
             secondary_intent=sec_intent_val,
             confidence_score=intent_res.confidence_score,
+            intent_used_fallback=intent_res.used_fallback,
+            intent_raw_output=intent_res.raw_output,
             escalated=False,
             escalation_reason=None,
             retrieved_context=contexts,
